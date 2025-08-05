@@ -12,6 +12,7 @@ import pandas as pd
 import plotly.express as px
 import json
 import os
+from scrapers.techcrunch_climate import scrape_techcrunch_climate
 
 # Load climate VC list
 def load_climate_vcs():
@@ -638,6 +639,55 @@ def main():
             "https://www.forbes.com/startups/",
             "https://www.crunchbase.com/hub/startups",
         ]
+        
+        # Add dedicated climate scraping section
+        st.markdown("---")
+        st.subheader("🌱 Climate Tech Focused Scraping")
+        
+        col1, col2 = st.columns([2, 1])
+        with col1:
+            st.markdown("Get climate-focused articles directly from TechCrunch's climate tag")
+        with col2:
+            climate_scrape_button = st.button("🌍 Scrape Climate News", type="secondary")
+        
+        if climate_scrape_button:
+            with st.spinner("Scraping climate tech articles..."):
+                climate_articles = scrape_techcrunch_climate(max_articles=10)
+                if climate_articles:
+                    st.success(f"Found {len(climate_articles)} climate tech articles!")
+                    
+                    # Display preview of articles
+                    with st.expander("📰 Preview Climate Articles", expanded=True):
+                        for i, article in enumerate(climate_articles, 1):
+                            st.markdown(f"**{i}.** [{article['title']}]({article['url']})")
+                    
+                    # Process the climate articles through the pipeline
+                    if st.button("⚡ Process Climate Articles", key="process_climate"):
+                        with st.spinner("Processing climate articles with NLP..."):
+                            processed_count = 0
+                            for article in climate_articles:
+                                try:
+                                    content = scrape_article_content(article['url'])
+                                    if content:
+                                        analysis = analyze_with_spacy(content)
+                                        structured = extract_structured_data(analysis, article['url'])
+                                        
+                                        # Save to database
+                                        saved = save_funding_event(structured)
+                                        if saved:
+                                            processed_count += 1
+                                except Exception as e:
+                                    continue
+                            
+                            if processed_count > 0:
+                                st.success(f"Successfully processed {processed_count} climate articles!")
+                                st.balloons()
+                            else:
+                                st.warning("No new articles were saved (may be duplicates)")
+                else:
+                    st.warning("No climate articles found. Please try again later.")
+        
+        st.markdown("---")
         
         col1, col2 = st.columns([3, 1])
         
