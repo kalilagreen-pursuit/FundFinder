@@ -13,6 +13,7 @@ import plotly.express as px
 import json
 import os
 from scrapers.techcrunch_climate import scrape_techcrunch_climate
+from scrapers.climate_sources import get_all_climate_sources, scrape_greenbiz_funding, scrape_cleantech_group
 
 # Load climate VC list
 def load_climate_vcs():
@@ -612,6 +613,37 @@ def scrape_funding_news(url: str, max_articles: int = 5) -> List[Dict[str, any]]
     progress_bar.empty()
     return articles
 
+def process_climate_articles(articles: List[Dict]) -> int:
+    """Process a list of climate articles and save to database"""
+    processed_count = 0
+    progress_bar = st.progress(0)
+    status_text = st.empty()
+    
+    for i, article in enumerate(articles):
+        try:
+            status_text.text(f"Processing article {i+1}/{len(articles)}: {article.get('title', 'Unknown')[:50]}...")
+            progress_bar.progress((i + 1) / len(articles))
+            
+            content = scrape_article_content(article['url'])
+            if content:
+                analysis = analyze_with_spacy(content)
+                structured = extract_structured_data(analysis, article['url'])
+                
+                # Save to database
+                saved = save_funding_event(structured)
+                if saved:
+                    processed_count += 1
+                    st.success(f"✅ Saved: {structured.get('startup_name', 'Unknown Company')}")
+                else:
+                    st.info(f"ℹ️ Duplicate or failed to save: {structured.get('startup_name', 'Unknown Company')}")
+        except Exception as e:
+            st.warning(f"⚠️ Error processing {article.get('title', 'article')}: {str(e)[:100]}")
+            continue
+    
+    progress_bar.empty()
+    status_text.empty()
+    return processed_count
+
 def main():
     """Main Streamlit application"""
     st.set_page_config(
@@ -633,59 +665,124 @@ def main():
         # URL input
         st.subheader("Scrape New Funding Articles")
         
-        default_urls = [
-            "https://techcrunch.com/category/startups/",
-            "https://venturebeat.com/category/startup/",
-            "https://www.forbes.com/startups/",
-            "https://www.crunchbase.com/hub/startups",
-        ]
+        # Climate-focused news sources
+        st.info("📢 **FundFinder now focuses exclusively on climate tech funding sources for better accuracy**")
         
-        # Add dedicated climate scraping section
-        st.markdown("---")
-        st.subheader("🌱 Climate Tech Focused Scraping")
+        climate_sources = {
+            "TechCrunch Climate": "https://techcrunch.com/tag/climate/",
+            "GreenBiz Funding": "https://www.greenbiz.com/collections/funding", 
+            "Climate Insider": "https://climateinsider.com/",
+            "Cleantech Group": "https://www.cleantech.com/insights/",
+            "Custom Climate URL": "custom"
+        }
         
-        col1, col2 = st.columns([2, 1])
+        col1, col2 = st.columns([3, 1])
+        
         with col1:
-            st.markdown("Get climate-focused articles directly from TechCrunch's climate tag")
-        with col2:
-            climate_scrape_button = st.button("🌍 Scrape Climate News", type="secondary")
+            selected_source = st.selectbox(
+                "Choose a climate tech funding source:",
+                options=list(climate_sources.keys()),
+                index=0
+            )
+            
+            if selected_source == "Custom Climate URL":
+                url = st.text_input("Enter climate tech news URL:", placeholder="https://example.com/climate-funding")
+            else:
+                url = climate_sources[selected_source]
+                st.markdown(f"**Source:** {url}")
         
-        if climate_scrape_button:
-            with st.spinner("Scraping climate tech articles..."):
-                climate_articles = scrape_techcrunch_climate(max_articles=10)
-                if climate_articles:
-                    st.success(f"Found {len(climate_articles)} climate tech articles!")
+        with col2:
+            max_articles = st.slider("Max articles:", 1, 10, 5)
+        
+        # Enhanced climate scraping section
+        st.markdown("---")
+        st.subheader("🌍 Multi-Source Climate Tech Scraping")
+        
+        col1, col2, col3 = st.columns([2, 1, 1])
+        with col1:
+            st.markdown("Scrape from **all specialized climate tech sources** simultaneously")
+        with col2:
+            multi_source_button = st.button("🔥 Scrape All Sources", type="primary")
+        with col3:
+            single_source_button = st.button("📰 Scrape Selected", type="secondary")
+        
+        # Handle multi-source climate scraping
+        if multi_source_button:
+            with st.spinner("Scraping from all climate tech sources..."):
+                all_articles = get_all_climate_sources(max_per_source=3)
+                if all_articles:
+                    st.success(f"Found {len(all_articles)} climate tech articles from {len(set(a.get('source', 'Unknown') for a in all_articles))} sources!")
                     
-                    # Display preview of articles
-                    with st.expander("📰 Preview Climate Articles", expanded=True):
-                        for i, article in enumerate(climate_articles, 1):
-                            st.markdown(f"**{i}.** [{article['title']}]({article['url']})")
+                    # Group articles by source
+                    sources = {}
+                    for article in all_articles:
+                        source = article.get('source', 'Unknown')
+                        if source not in sources:
+                            sources[source] = []
+                        sources[source].append(article)
                     
-                    # Process the climate articles through the pipeline
-                    if st.button("⚡ Process Climate Articles", key="process_climate"):
+                    # Display preview grouped by source
+                    with st.expander("📰 Preview Climate Articles by Source", expanded=True):
+                        for source, articles in sources.items():
+                            st.markdown(f"**{source}** ({len(articles)} articles)")
+                            for i, article in enumerate(articles, 1):
+                                st.markdown(f"  {i}. [{article['title'][:80]}...]({article['url']})")
+                            st.markdown("")
+                    
+                    # Process all climate articles
+                    if st.button("⚡ Process All Climate Articles", key="process_all_climate"):
                         with st.spinner("Processing climate articles with NLP..."):
-                            processed_count = 0
-                            for article in climate_articles:
-                                try:
-                                    content = scrape_article_content(article['url'])
-                                    if content:
-                                        analysis = analyze_with_spacy(content)
-                                        structured = extract_structured_data(analysis, article['url'])
-                                        
-                                        # Save to database
-                                        saved = save_funding_event(structured)
+                            process_climate_articles(all_articles)
+                else:
+                    st.warning("No climate articles found from any source. Please try again later.")
+        
+        # Handle single source scraping
+        elif single_source_button:
+            if not url or url == "custom":
+                st.error("Please select a valid climate tech funding source")
+            else:
+                with st.spinner(f"Scraping from {selected_source}..."):
+                    if selected_source == "TechCrunch Climate":
+                        articles = scrape_techcrunch_climate(max_articles)
+                    elif selected_source == "GreenBiz Funding":
+                        articles = scrape_greenbiz_funding(max_articles)
+                    elif selected_source == "Cleantech Group":
+                        articles = scrape_cleantech_group(max_articles)
+                    else:
+                        # Use general scraper for custom URLs
+                        articles = scrape_funding_news(url, max_articles)
+                    
+                    if articles:
+                        st.success(f"Found {len(articles)} articles from {selected_source}!")
+                        
+                        # Display preview
+                        with st.expander("📰 Preview Articles", expanded=True):
+                            for i, article in enumerate(articles, 1):
+                                title = article.get('title', article.get('structured', {}).get('startup_name', 'Unknown'))
+                                url_link = article.get('url', article.get('structured', {}).get('source_url', '#'))
+                                st.markdown(f"**{i}.** [{title[:80]}...]({url_link})")
+                        
+                        # Process articles
+                        if st.button("⚡ Process Articles", key="process_single"):
+                            with st.spinner("Processing articles with NLP..."):
+                                if isinstance(articles[0], dict) and 'structured' in articles[0]:
+                                    # Already processed articles
+                                    processed_count = 0
+                                    for article in articles:
+                                        saved = save_funding_event(article['structured'])
                                         if saved:
                                             processed_count += 1
-                                except Exception as e:
-                                    continue
-                            
-                            if processed_count > 0:
-                                st.success(f"Successfully processed {processed_count} climate articles!")
-                                st.balloons()
-                            else:
-                                st.warning("No new articles were saved (may be duplicates)")
-                else:
-                    st.warning("No climate articles found. Please try again later.")
+                                else:
+                                    # Raw articles need processing
+                                    processed_count = process_climate_articles(articles)
+                                
+                                if processed_count > 0:
+                                    st.success(f"Successfully processed {processed_count} articles!")
+                                    st.balloons()
+                                else:
+                                    st.warning("No new articles were saved (may be duplicates)")
+                    else:
+                        st.warning(f"No articles found from {selected_source}. Please try again later.")
         
         st.markdown("---")
         
@@ -889,6 +986,29 @@ def main():
         st.markdown("# 🌍 FundFinder")
         st.markdown("### Discover Climate Tech Funding Opportunities")
         
+        # Climate tech market insights
+        with st.expander("💡 Climate Tech Market Insights 2025", expanded=False):
+            col1, col2 = st.columns(2)
+            with col1:
+                st.markdown("""
+                **🌱 Market Overview:**
+                - Climate tech market: $37.5B → $220.3B by 2035 (24.6% CAGR)
+                - Q1 2025: Energy leads with $11.1B funding
+                - Series B funding down 29% due to "Valley of Death"
+                - AI-climate ventures raised $1B+ in first 3 quarters 2024
+                """)
+            with col2:
+                st.markdown("""
+                **🎯 Key Sectors:**
+                - **Energy**: $11.1B (dominant sector)
+                - **Transport**: $5.3B (EV, sustainable mobility)
+                - **Circular Economy**: $4.5B (waste, recycling)
+                - **Industry**: $3.4B (manufacturing, materials)
+                - **Climate Adaptation**: 7.5% of total funding
+                """)
+        
+        st.markdown("---")
+        
         # Climate tech filter toggle
         col1, col2 = st.columns([3, 1])
         with col1:
@@ -1013,12 +1133,34 @@ def main():
             # Funding Events Cards
             st.markdown(f"### 💼 Recent Funding Events ({len(filtered_df)} found)")
             
-            # Legend for badges
+            # Enhanced legend and climate insights
             st.markdown("""
             <div style="background-color: rgba(255, 212, 71, 0.1); padding: 1rem; border-radius: 8px; margin-bottom: 1rem; font-size: 0.9rem;">
-                <strong>Legend:</strong> 🌱 Climate Tech Company • 💚 Climate VC Backed • 📖 Source Article
+                <strong>Legend:</strong> 🌱 Climate Tech Company • 💚 Climate VC Backed • 📖 Source Article<br>
+                <strong>Climate Focus:</strong> Specialized sources for higher accuracy in climate tech identification
             </div>
             """, unsafe_allow_html=True)
+            
+            # Climate tech categories breakdown
+            if not filtered_df.empty:
+                climate_companies = filtered_df[filtered_df.get('is_climate_tech', False)]
+                if not climate_companies.empty:
+                    with st.expander(f"🔍 Climate Tech Analysis ({len(climate_companies)} companies)", expanded=False):
+                        col1, col2 = st.columns(2)
+                        with col1:
+                            st.markdown("**Climate Tech Companies Found:**")
+                            for _, company in climate_companies.iterrows():
+                                vc_indicator = "💚" if is_climate_vc(company.get('investors', '')) else ""
+                                st.markdown(f"• {vc_indicator} **{company['startup_name']}** - {company['funding_display']}")
+                        
+                        with col2:
+                            st.markdown("**Climate VC Activity:**")
+                            climate_vc_backed = len(climate_companies[climate_companies.apply(lambda x: is_climate_vc(x.get('investors', '')), axis=1)])
+                            climate_funding = climate_companies[climate_companies['funding_amount'].notna()]['funding_amount'].sum()
+                            st.metric("Climate VC Backed", f"{climate_vc_backed}/{len(climate_companies)}")
+                            st.metric("Total Climate Funding", f"${climate_funding/1000000:.1f}M")
+                    
+                    st.markdown("---")
             
             # Show cards for each funding event
             for _, row in filtered_df.iterrows():
