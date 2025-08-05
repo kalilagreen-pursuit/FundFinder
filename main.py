@@ -789,10 +789,13 @@ def main():
         col1, col2 = st.columns([3, 1])
         
         with col1:
+            # Legacy section - keeping for backward compatibility
+            st.info("⚠️ General tech news sources moved to climate-focused sources above for better accuracy")
             selected_url = st.selectbox(
-                "Choose a tech news site:",
-                options=["Custom URL"] + default_urls,
-                index=1
+                "Legacy sources (discouraged):",
+                options=["Use Climate Sources Above", "https://techcrunch.com/category/startups/"],
+                index=0,
+                disabled=True
             )
             
             if selected_url == "Custom URL":
@@ -803,12 +806,13 @@ def main():
         with col2:
             max_articles = st.slider("Max articles:", 1, 10, 5)
         
-        # Add pipeline option
-        col1, col2 = st.columns([1, 1])
-        with col1:
-            scrape_button = st.button("🚀 Start Scraping", type="primary")
-        with col2:
-            pipeline_button = st.button("⚡ Run Pipeline", help="Run the complete pipeline without UI feedback")
+        # Legacy pipeline options (deprecated)
+        with st.expander("🔧 Legacy Pipeline (Use Climate Sources Above Instead)", expanded=False):
+            col1, col2 = st.columns([1, 1])
+            with col1:
+                scrape_button = st.button("🚀 Start Scraping (Legacy)", type="secondary", disabled=True)
+            with col2:
+                pipeline_button = st.button("⚡ Run Pipeline (Legacy)", help="Deprecated - use climate sources above", disabled=True)
         
         # Main content area
         if scrape_button:
