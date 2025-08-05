@@ -692,7 +692,7 @@ def main():
                 st.markdown(f"**Source:** {url}")
         
         with col2:
-            max_articles = st.slider("Max articles:", 1, 10, 5)
+            max_articles = st.slider("Max articles:", 1, 10, 5, key="climate_max_articles")
         
         # Enhanced climate scraping section
         st.markdown("---")
@@ -804,7 +804,7 @@ def main():
                 url = selected_url
         
         with col2:
-            max_articles = st.slider("Max articles:", 1, 10, 5)
+            max_articles = st.slider("Max articles:", 1, 10, 5, key="legacy_max_articles")
         
         # Legacy pipeline options (deprecated)
         with st.expander("🔧 Legacy Pipeline (Use Climate Sources Above Instead)", expanded=False):
