@@ -18,6 +18,8 @@ Preferred communication style: Simple, everyday language.
 - **Core Framework**: Python-based monolithic architecture
 - **Web Scraping**: BeautifulSoup for HTML parsing combined with requests library
 - **NLP Processing**: spaCy English model (en_core_web_sm) for text analysis
+- **Database Layer**: SQLite3 for persistent data storage with automatic schema creation
+- **Pipeline Orchestration**: Complete data processing pipeline with error handling and logging
 - **Error Handling**: Comprehensive exception handling for network requests and parsing
 - **Rate Limiting**: Built-in delays and timeout mechanisms for respectful scraping
 

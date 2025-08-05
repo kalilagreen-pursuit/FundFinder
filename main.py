@@ -607,8 +607,15 @@ def main():
         with col2:
             max_articles = st.slider("Max articles:", 1, 10, 5)
         
+        # Add pipeline option
+        col1, col2 = st.columns([1, 1])
+        with col1:
+            scrape_button = st.button("🚀 Start Scraping", type="primary")
+        with col2:
+            pipeline_button = st.button("⚡ Run Pipeline", help="Run the complete pipeline without UI feedback")
+        
         # Main content area
-        if st.button("🚀 Start Scraping", type="primary"):
+        if scrape_button:
             if not url:
                 st.error("Please enter a URL to scrape")
             else:
@@ -691,6 +698,19 @@ def main():
                         
                 except Exception as e:
                     st.error(f"An error occurred: {str(e)}")
+        
+        elif pipeline_button:
+            if not url:
+                st.error("Please enter a URL to scrape")
+            else:
+                # Run the pipeline with progress feedback
+                with st.spinner("Running complete pipeline..."):
+                    success = run_pipeline(url, max_articles)
+                    if success:
+                        st.success("Pipeline completed successfully! Check the Database tab to see results.")
+                        st.balloons()
+                    else:
+                        st.error("Pipeline failed. Please check the logs for details.")
     
     with tab2:
         st.subheader("📊 Funding Events Dashboard")
@@ -855,5 +875,78 @@ def main():
     - Persistent storage across sessions
     """)
 
+def run_pipeline(url: str = "https://techcrunch.com/category/startups/", max_articles: int = 5):
+    """
+    Main execution pipeline that orchestrates the entire data processing workflow
+    
+    Args:
+        url: URL to scrape for funding news
+        max_articles: Maximum number of articles to process
+    """
+    print("Starting funding news pipeline...")
+    
+    # Step 1: Set up the database
+    print("Setting up database...")
+    if not setup_database():
+        print("Failed to setup database. Exiting.")
+        return False
+    
+    # Step 2: Scrape articles from the news site
+    print(f"Scraping articles from {url}...")
+    articles = scrape_funding_news(url, max_articles)
+    
+    if not articles:
+        print("No articles found. Pipeline completed with no new data.")
+        return False
+    
+    print(f"Found {len(articles)} articles to process")
+    
+    # Step 3: Process each article and save to database
+    successful_saves = 0
+    failed_saves = 0
+    
+    for i, article in enumerate(articles, 1):
+        print(f"Processing article {i}/{len(articles)}: {article.get('title', 'Unknown')[:50]}...")
+        
+        try:
+            # Extract structured funding data
+            structured_data = process_article_text(article)
+            
+            # Save to database
+            if insert_funding_event(structured_data):
+                successful_saves += 1
+                print(f"✅ Successfully saved: {structured_data.get('startup_name', 'Unknown')}")
+            else:
+                failed_saves += 1
+                print(f"ℹ️ Duplicate or failed to save: {structured_data.get('startup_name', 'Unknown')}")
+                
+        except Exception as e:
+            failed_saves += 1
+            print(f"❌ Error processing article: {str(e)}")
+    
+    # Step 4: Print summary
+    print("\n" + "="*50)
+    print("PIPELINE COMPLETED SUCCESSFULLY!")
+    print("="*50)
+    print(f"Total articles processed: {len(articles)}")
+    print(f"Successfully saved: {successful_saves}")
+    print(f"Failed/Duplicate saves: {failed_saves}")
+    print(f"Database now contains funding events from processed articles")
+    print("="*50)
+    
+    return True
+
 if __name__ == "__main__":
-    main()
+    import sys
+    
+    # Check if running as a script with command line arguments
+    if len(sys.argv) > 1 and sys.argv[1] == "pipeline":
+        # Run the data pipeline directly
+        url = sys.argv[2] if len(sys.argv) > 2 else "https://techcrunch.com/category/startups/"
+        max_articles = int(sys.argv[3]) if len(sys.argv) > 3 else 5
+        
+        print("Running funding news pipeline in command line mode...")
+        run_pipeline(url, max_articles)
+    else:
+        # Run the Streamlit web application
+        main()
