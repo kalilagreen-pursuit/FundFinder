@@ -11,6 +11,20 @@ from datetime import datetime
 import pandas as pd
 import plotly.express as px
 
+def is_climate_tech(summary: str) -> bool:
+    """Check if a company/funding event is related to climate tech based on summary text."""
+    keywords = [
+        "climate", "carbon", "sustainability", "renewable",
+        "emissions", "greenhouse", "solar", "wind", "cleantech",
+        "energy storage", "net zero", "geothermal", "bioenergy",
+        "electric vehicle", "ev", "battery", "hydrogen", "decarbonization",
+        "green energy", "clean technology", "environmental", "eco-friendly"
+    ]
+    if not summary:
+        return False
+    summary_lower = summary.lower()
+    return any(kw in summary_lower for kw in keywords)
+
 # Load spaCy model
 @st.cache_resource
 def load_spacy_model():
@@ -462,12 +476,15 @@ def get_stored_funding_events() -> List[Dict[str, Any]]:
         st.error(f"Database retrieval error: {str(e)}")
         return []
 
-def get_funding_events() -> pd.DataFrame:
+def get_funding_events(climate_only: bool = False) -> pd.DataFrame:
     """
     Fetch all funding events from the database and return as pandas DataFrame
     
+    Args:
+        climate_only: If True, filter only climate tech related companies
+    
     Returns:
-        DataFrame with all funding events
+        DataFrame with funding events (filtered by climate tech if requested)
     """
     try:
         conn = sqlite3.connect('climate_funding.db')
@@ -487,6 +504,13 @@ def get_funding_events() -> pd.DataFrame:
         if not df.empty:
             df['date_scraped'] = pd.to_datetime(df['date_scraped'], errors='coerce')
             df['date_published'] = pd.to_datetime(df['date_published'], errors='coerce')
+            
+            # Add climate tech classification
+            df['is_climate_tech'] = df['summary'].apply(is_climate_tech)
+            
+            # Filter for climate tech if requested
+            if climate_only:
+                df = df[df['is_climate_tech']]
             
             # Clean up funding amounts for better display
             df['funding_display'] = df['funding_amount'].apply(
@@ -790,8 +814,15 @@ def main():
         st.markdown("# 🌍 FundFinder")
         st.markdown("### Discover Climate Tech Funding Opportunities")
         
+        # Climate tech filter toggle
+        col1, col2 = st.columns([3, 1])
+        with col1:
+            st.markdown("")
+        with col2:
+            climate_only = st.toggle("🌱 Climate Tech Only", value=True, help="Filter to show only climate technology funding")
+        
         # Get funding events as DataFrame
-        df = get_funding_events()
+        df = get_funding_events(climate_only=climate_only)
         
         if not df.empty:
             # Search and filters in a nice container
@@ -850,14 +881,14 @@ def main():
             
             # Key metrics dashboard with gradient background
             st.markdown('<div class="metrics-container">', unsafe_allow_html=True)
-            col1, col2, col3, col4 = st.columns(4)
+            col1, col2, col3, col4, col5 = st.columns(5)
             
             with col1:
                 total_funding = filtered_df[filtered_df['funding_amount'].notna()]['funding_amount'].sum()
                 st.markdown(f"""
                 <div class="metric-card">
-                    <h3 style="margin:0; font-size:1.8rem; font-weight:700;">${total_funding/1000000:.1f}M</h3>
-                    <p style="margin:0; font-size:0.9rem; opacity:0.8;">Total Funding</p>
+                    <h3 style="margin:0; font-size:1.6rem; font-weight:700;">${total_funding/1000000:.1f}M</h3>
+                    <p style="margin:0; font-size:0.8rem; opacity:0.8;">Total Funding</p>
                 </div>
                 """, unsafe_allow_html=True)
             
@@ -865,31 +896,40 @@ def main():
                 avg_funding = filtered_df[filtered_df['funding_amount'].notna()]['funding_amount'].mean()
                 st.markdown(f"""
                 <div class="metric-card">
-                    <h3 style="margin:0; font-size:1.8rem; font-weight:700;">${avg_funding/1000000:.1f}M</h3>
-                    <p style="margin:0; font-size:0.9rem; opacity:0.8;">Average Funding</p>
+                    <h3 style="margin:0; font-size:1.6rem; font-weight:700;">${avg_funding/1000000:.1f}M</h3>
+                    <p style="margin:0; font-size:0.8rem; opacity:0.8;">Average Funding</p>
                 </div>
                 """ if pd.notna(avg_funding) else """
                 <div class="metric-card">
-                    <h3 style="margin:0; font-size:1.8rem; font-weight:700;">N/A</h3>
-                    <p style="margin:0; font-size:0.9rem; opacity:0.8;">Average Funding</p>
+                    <h3 style="margin:0; font-size:1.6rem; font-weight:700;">N/A</h3>
+                    <p style="margin:0; font-size:0.8rem; opacity:0.8;">Average Funding</p>
                 </div>
                 """, unsafe_allow_html=True)
             
             with col3:
                 st.markdown(f"""
                 <div class="metric-card">
-                    <h3 style="margin:0; font-size:1.8rem; font-weight:700;">{len(filtered_df)}</h3>
-                    <p style="margin:0; font-size:0.9rem; opacity:0.8;">Total Companies</p>
+                    <h3 style="margin:0; font-size:1.6rem; font-weight:700;">{len(filtered_df)}</h3>
+                    <p style="margin:0; font-size:0.8rem; opacity:0.8;">Total Companies</p>
                 </div>
                 """, unsafe_allow_html=True)
             
             with col4:
+                climate_count = len(filtered_df[filtered_df.get('is_climate_tech', False)])
+                st.markdown(f"""
+                <div class="metric-card">
+                    <h3 style="margin:0; font-size:1.6rem; font-weight:700;">🌱 {climate_count}</h3>
+                    <p style="margin:0; font-size:0.8rem; opacity:0.8;">Climate Tech</p>
+                </div>
+                """, unsafe_allow_html=True)
+            
+            with col5:
                 unique_investors = len(set([inv.strip() for investors in filtered_df['investors'].dropna() 
                                           for inv in investors.split(',') if inv.strip()]))
                 st.markdown(f"""
                 <div class="metric-card">
-                    <h3 style="margin:0; font-size:1.8rem; font-weight:700;">{unique_investors}</h3>
-                    <p style="margin:0; font-size:0.9rem; opacity:0.8;">Unique Investors</p>
+                    <h3 style="margin:0; font-size:1.6rem; font-weight:700;">{unique_investors}</h3>
+                    <p style="margin:0; font-size:0.8rem; opacity:0.8;">Unique Investors</p>
                 </div>
                 """, unsafe_allow_html=True)
             
@@ -905,11 +945,12 @@ def main():
                 stage = row['funding_stage'] if row['funding_stage'] else "Not specified"
                 geography = row['geography'] if row['geography'] else "Global"
                 date_info = row['date_published'] if row['date_published'] else row['date_scraped'][:10]
+                climate_badge = "🌱" if row.get('is_climate_tech', False) else ""
                 
                 st.markdown(f"""
                 <div class="funding-card">
                     <div class="card-header">
-                        <h2 class="company-name">{row['startup_name']}</h2>
+                        <h2 class="company-name">{climate_badge} {row['startup_name']}</h2>
                         <span class="funding-amount">{funding_amount}</span>
                     </div>
                     <div class="card-details">
