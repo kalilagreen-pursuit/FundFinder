@@ -713,25 +713,119 @@ def main():
                         st.error("Pipeline failed. Please check the logs for details.")
     
     with tab2:
-        st.subheader("📊 Funding Events Dashboard")
+        # Custom CSS for card styling
+        st.markdown("""
+        <style>
+        .funding-card {
+            background: white;
+            border: 1px solid #e0e0e0;
+            border-left: 6px solid #ffd447;
+            padding: 1.5rem;
+            margin-bottom: 1rem;
+            border-radius: 12px;
+            transition: all 0.3s ease;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .funding-card:hover {
+            box-shadow: 0 8px 25px rgba(0,0,0,0.12);
+            transform: translateY(-2px);
+        }
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+        }
+        .company-name {
+            font-size: 1.4rem;
+            font-weight: 600;
+            color: #0a2c40;
+            margin: 0;
+        }
+        .funding-amount {
+            background: #ffd447;
+            color: #0a2c40;
+            padding: 0.3rem 0.8rem;
+            border-radius: 20px;
+            font-weight: 600;
+            font-size: 0.9rem;
+        }
+        .card-details {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 0.8rem;
+            margin-bottom: 1rem;
+        }
+        .detail-item {
+            color: #666;
+            font-size: 0.9rem;
+        }
+        .detail-label {
+            font-weight: 600;
+            color: #0a2c40;
+        }
+        .metrics-container {
+            background: linear-gradient(135deg, #ffd447 0%, #ffdb66 100%);
+            padding: 2rem;
+            border-radius: 12px;
+            margin-bottom: 2rem;
+            color: #0a2c40;
+        }
+        .metric-card {
+            background: rgba(255,255,255,0.9);
+            padding: 1rem;
+            border-radius: 8px;
+            text-align: center;
+        }
+        .search-container {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 12px;
+            margin-bottom: 2rem;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+        }
+        </style>
+        """, unsafe_allow_html=True)
+        
+        st.markdown("# 🌍 FundFinder")
+        st.markdown("### Discover Climate Tech Funding Opportunities")
         
         # Get funding events as DataFrame
         df = get_funding_events()
         
         if not df.empty:
-            # Sidebar filters
-            st.sidebar.markdown("---")
-            st.sidebar.subheader("🔍 Filters")
+            # Search and filters in a nice container
+            st.markdown('<div class="search-container">', unsafe_allow_html=True)
             
-            # Search bar
-            search_term = st.sidebar.text_input("Search companies or investors:", placeholder="Enter company or investor name")
+            col1, col2, col3, col4 = st.columns([2, 1, 1, 1])
             
-            # Multi-select filters
-            available_stages = df[df['funding_stage'].notna() & (df['funding_stage'] != '')]['funding_stage'].unique()
-            selected_stages = st.sidebar.multiselect("Funding Stage:", available_stages, default=available_stages)
+            with col1:
+                search_term = st.text_input("🔍 Search Climate Tech Startups...", placeholder="Enter company or investor name", label_visibility="collapsed")
             
-            available_geographies = df[df['geography'].notna() & (df['geography'] != '')]['geography'].unique()
-            selected_geographies = st.sidebar.multiselect("Geography:", available_geographies, default=available_geographies)
+            with col2:
+                available_stages = df[df['funding_stage'].notna() & (df['funding_stage'] != '')]['funding_stage'].unique()
+                selected_stages = st.selectbox("Stage", ["All Stages"] + list(available_stages))
+                if selected_stages == "All Stages":
+                    selected_stages = available_stages
+                else:
+                    selected_stages = [selected_stages]
+            
+            with col3:
+                available_geographies = df[df['geography'].notna() & (df['geography'] != '')]['geography'].unique()
+                selected_geographies = st.selectbox("Region", ["Global"] + list(available_geographies))
+                if selected_geographies == "Global":
+                    selected_geographies = available_geographies
+                else:
+                    selected_geographies = [selected_geographies]
+            
+            with col4:
+                available_investors = set()
+                for investors in df['investors'].dropna():
+                    available_investors.update([inv.strip() for inv in investors.split(',') if inv.strip()])
+                available_investors = sorted(list(available_investors))
+                selected_investor = st.selectbox("Investor", ["All Investors"] + available_investors)
+            
+            st.markdown('</div>', unsafe_allow_html=True)
             
             # Apply filters
             filtered_df = df.copy()
@@ -743,115 +837,149 @@ def main():
                 )
                 filtered_df = filtered_df[mask]
             
-            if selected_stages:
+            if len(selected_stages) > 0 and len(selected_stages) < len(available_stages):
                 filtered_df = filtered_df[filtered_df['funding_stage'].isin(selected_stages)]
             
-            if selected_geographies:
+            if len(selected_geographies) > 0 and len(selected_geographies) < len(available_geographies):
                 filtered_df = filtered_df[filtered_df['geography'].isin(selected_geographies)]
             
-            # Key metrics dashboard
-            st.subheader("📈 Key Metrics")
+            if selected_investor != "All Investors":
+                filtered_df = filtered_df[filtered_df['investors'].str.contains(selected_investor, case=False, na=False)]
+            
+            st.markdown('</div>', unsafe_allow_html=True)
+            
+            # Key metrics dashboard with gradient background
+            st.markdown('<div class="metrics-container">', unsafe_allow_html=True)
             col1, col2, col3, col4 = st.columns(4)
             
             with col1:
                 total_funding = filtered_df[filtered_df['funding_amount'].notna()]['funding_amount'].sum()
-                st.metric("Total Funding", f"${total_funding/1000000:.1f}M" if total_funding > 0 else "N/A")
+                st.markdown(f"""
+                <div class="metric-card">
+                    <h3 style="margin:0; font-size:1.8rem; font-weight:700;">${total_funding/1000000:.1f}M</h3>
+                    <p style="margin:0; font-size:0.9rem; opacity:0.8;">Total Funding</p>
+                </div>
+                """, unsafe_allow_html=True)
             
             with col2:
                 avg_funding = filtered_df[filtered_df['funding_amount'].notna()]['funding_amount'].mean()
-                st.metric("Average Funding", f"${avg_funding/1000000:.1f}M" if pd.notna(avg_funding) else "N/A")
+                st.markdown(f"""
+                <div class="metric-card">
+                    <h3 style="margin:0; font-size:1.8rem; font-weight:700;">${avg_funding/1000000:.1f}M</h3>
+                    <p style="margin:0; font-size:0.9rem; opacity:0.8;">Average Funding</p>
+                </div>
+                """ if pd.notna(avg_funding) else """
+                <div class="metric-card">
+                    <h3 style="margin:0; font-size:1.8rem; font-weight:700;">N/A</h3>
+                    <p style="margin:0; font-size:0.9rem; opacity:0.8;">Average Funding</p>
+                </div>
+                """, unsafe_allow_html=True)
             
             with col3:
-                st.metric("Total Companies", len(filtered_df))
+                st.markdown(f"""
+                <div class="metric-card">
+                    <h3 style="margin:0; font-size:1.8rem; font-weight:700;">{len(filtered_df)}</h3>
+                    <p style="margin:0; font-size:0.9rem; opacity:0.8;">Total Companies</p>
+                </div>
+                """, unsafe_allow_html=True)
             
             with col4:
                 unique_investors = len(set([inv.strip() for investors in filtered_df['investors'].dropna() 
                                           for inv in investors.split(',') if inv.strip()]))
-                st.metric("Unique Investors", unique_investors)
+                st.markdown(f"""
+                <div class="metric-card">
+                    <h3 style="margin:0; font-size:1.8rem; font-weight:700;">{unique_investors}</h3>
+                    <p style="margin:0; font-size:0.9rem; opacity:0.8;">Unique Investors</p>
+                </div>
+                """, unsafe_allow_html=True)
             
-            # Visualizations
-            st.subheader("📊 Charts")
+            st.markdown('</div>', unsafe_allow_html=True)
             
-            col1, col2 = st.columns(2)
+            # Funding Events Cards
+            st.markdown(f"### 💼 Recent Funding Events ({len(filtered_df)} found)")
             
-            with col1:
-                # Funding by stage bar chart
-                if not filtered_df[filtered_df['funding_stage'].notna()].empty:
-                    stage_funding = filtered_df.groupby('funding_stage')['funding_amount'].sum().reset_index()
-                    stage_funding = stage_funding[stage_funding['funding_amount'] > 0]
-                    
-                    if not stage_funding.empty:
-                        fig_stage = px.bar(
-                            stage_funding, 
-                            x='funding_stage', 
-                            y='funding_amount',
-                            title='Total Funding by Stage',
-                            labels={'funding_amount': 'Funding Amount ($)', 'funding_stage': 'Funding Stage'}
-                        )
-                        fig_stage.update_layout(yaxis_tickformat='$.0s')
-                        st.plotly_chart(fig_stage, use_container_width=True)
+            # Show cards for each funding event
+            for _, row in filtered_df.iterrows():
+                funding_amount = f"${row['funding_amount']:.1f}M" if pd.notna(row['funding_amount']) else "Undisclosed"
+                investors = row['investors'] if row['investors'] else "Not disclosed"
+                stage = row['funding_stage'] if row['funding_stage'] else "Not specified"
+                geography = row['geography'] if row['geography'] else "Global"
+                date_info = row['date_published'] if row['date_published'] else row['date_scraped'][:10]
+                
+                st.markdown(f"""
+                <div class="funding-card">
+                    <div class="card-header">
+                        <h2 class="company-name">{row['startup_name']}</h2>
+                        <span class="funding-amount">{funding_amount}</span>
+                    </div>
+                    <div class="card-details">
+                        <div class="detail-item">
+                            <span class="detail-label">VC:</span> {investors}
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Stage:</span> {stage}
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Region:</span> {geography}
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Date:</span> {date_info}
+                        </div>
+                    </div>
+                    {f'<div style="margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #eee; color: #666; font-size: 0.9rem;">{row["summary"][:150]}...</div>' if row['summary'] else ''}
+                    <div style="margin-top: 1rem;">
+                        <a href="{row['source_url']}" target="_blank" style="color: #0a2c40; text-decoration: none; font-weight: 600;">📖 Read Full Article</a>
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+            
+            # Optional charts section in expander
+            with st.expander("📊 View Analytics Charts", expanded=False):
+                col1, col2 = st.columns(2)
+                
+                with col1:
+                    # Funding by stage bar chart
+                    if not filtered_df[filtered_df['funding_stage'].notna()].empty:
+                        stage_funding = filtered_df.groupby('funding_stage')['funding_amount'].sum().reset_index()
+                        stage_funding = stage_funding[stage_funding['funding_amount'] > 0]
+                        
+                        if not stage_funding.empty:
+                            fig_stage = px.bar(
+                                stage_funding, 
+                                x='funding_stage', 
+                                y='funding_amount',
+                                title='Total Funding by Stage',
+                                labels={'funding_amount': 'Funding Amount ($)', 'funding_stage': 'Funding Stage'},
+                                color_discrete_sequence=['#ffd447']
+                            )
+                            fig_stage.update_layout(yaxis_tickformat='$.0s')
+                            st.plotly_chart(fig_stage, use_container_width=True)
+                        else:
+                            st.info("No funding amounts available for chart")
                     else:
-                        st.info("No funding amounts available for chart")
-                else:
-                    st.info("No funding stage data available")
-            
-            with col2:
-                # Top companies by funding
-                if not filtered_df[filtered_df['funding_amount'].notna()].empty:
-                    top_companies = filtered_df.nlargest(10, 'funding_amount')[['startup_name', 'funding_amount']]
-                    
-                    if not top_companies.empty:
-                        fig_companies = px.bar(
-                            top_companies, 
-                            x='funding_amount', 
-                            y='startup_name',
-                            orientation='h',
-                            title='Top 10 Companies by Funding',
-                            labels={'funding_amount': 'Funding Amount ($)', 'startup_name': 'Company'}
-                        )
-                        fig_companies.update_layout(xaxis_tickformat='$.0s')
-                        st.plotly_chart(fig_companies, use_container_width=True)
+                        st.info("No funding stage data available")
+                
+                with col2:
+                    # Top companies by funding
+                    if not filtered_df[filtered_df['funding_amount'].notna()].empty:
+                        top_companies = filtered_df.nlargest(10, 'funding_amount')[['startup_name', 'funding_amount']]
+                        
+                        if not top_companies.empty:
+                            fig_companies = px.bar(
+                                top_companies, 
+                                x='funding_amount', 
+                                y='startup_name',
+                                orientation='h',
+                                title='Top 10 Companies by Funding',
+                                labels={'funding_amount': 'Funding Amount ($)', 'startup_name': 'Company'},
+                                color_discrete_sequence=['#ffd447']
+                            )
+                            fig_companies.update_layout(xaxis_tickformat='$.0s')
+                            st.plotly_chart(fig_companies, use_container_width=True)
+                        else:
+                            st.info("No funding data available for chart")
                     else:
-                        st.info("No funding data available for chart")
-                else:
-                    st.info("No funding amounts available")
-            
-            # Data table
-            st.subheader(f"📋 Funding Events Table ({len(filtered_df)} records)")
-            
-            # Display DataFrame with better formatting
-            display_df = filtered_df[['startup_name', 'funding_display', 'funding_stage', 
-                                    'geography', 'investors', 'date_scraped']].copy()
-            display_df.columns = ['Company', 'Funding Amount', 'Stage', 'Geography', 'Investors', 'Date Scraped']
-            
-            st.dataframe(
-                display_df,
-                use_container_width=True,
-                hide_index=True
-            )
-            
-            # Detailed view option
-            if st.checkbox("Show detailed view"):
-                for _, row in filtered_df.iterrows():
-                    with st.expander(f"💼 {row['startup_name']} - {row['funding_display']}"):
-                        col1, col2 = st.columns(2)
-                        
-                        with col1:
-                            st.write(f"**Company:** {row['startup_name']}")
-                            st.write(f"**Funding Amount:** {row['funding_display']}")
-                            st.write(f"**Stage:** {row['funding_stage'] or 'Not specified'}")
-                            st.write(f"**Geography:** {row['geography'] or 'Not specified'}")
-                        
-                        with col2:
-                            st.write(f"**Investors:** {row['investors'] or 'Not specified'}")
-                            st.write(f"**Date Published:** {row['date_published'] or 'Not found'}")
-                            st.write(f"**Date Scraped:** {row['date_scraped']}")
-                            if row['source_url']:
-                                st.write(f"**[Source Article]({row['source_url']})**")
-                        
-                        if row['summary']:
-                            st.write("**Summary:**")
-                            st.write(row['summary'])
+                        st.info("No funding amounts available")
         else:
             st.info("No funding events stored yet. Start scraping articles to populate the database!")
     
