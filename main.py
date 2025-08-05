@@ -10,9 +10,34 @@ import sqlite3
 from datetime import datetime
 import pandas as pd
 import plotly.express as px
+import json
+import os
 
-def is_climate_tech(summary: str) -> bool:
-    """Check if a company/funding event is related to climate tech based on summary text."""
+# Load climate VC list
+def load_climate_vcs():
+    """Load known climate VC partners from JSON file"""
+    try:
+        with open("climate_vcs.json", "r") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return []
+
+CLIMATE_VCS = load_climate_vcs()
+
+def is_climate_vc(investors_str: str) -> bool:
+    """Check if any climate VC appears in the investors string"""
+    if not investors_str or not CLIMATE_VCS:
+        return False
+    investors_lower = investors_str.lower()
+    return any(vc.lower() in investors_lower for vc in CLIMATE_VCS)
+
+def is_climate_tech(summary: str, investors: str = None) -> bool:
+    """Check if a company/funding event is related to climate tech based on summary text and investors."""
+    # First check if backed by known climate VCs
+    if investors and is_climate_vc(investors):
+        return True
+    
+    # Then check summary for climate keywords
     keywords = [
         "climate", "carbon", "sustainability", "renewable",
         "emissions", "greenhouse", "solar", "wind", "cleantech",
@@ -505,8 +530,8 @@ def get_funding_events(climate_only: bool = False) -> pd.DataFrame:
             df['date_scraped'] = pd.to_datetime(df['date_scraped'], errors='coerce')
             df['date_published'] = pd.to_datetime(df['date_published'], errors='coerce')
             
-            # Add climate tech classification
-            df['is_climate_tech'] = df['summary'].apply(is_climate_tech)
+            # Add climate tech classification using both summary and investors
+            df['is_climate_tech'] = df.apply(lambda row: is_climate_tech(row['summary'], row['investors']), axis=1)
             
             # Filter for climate tech if requested
             if climate_only:
@@ -938,6 +963,13 @@ def main():
             # Funding Events Cards
             st.markdown(f"### 💼 Recent Funding Events ({len(filtered_df)} found)")
             
+            # Legend for badges
+            st.markdown("""
+            <div style="background-color: rgba(255, 212, 71, 0.1); padding: 1rem; border-radius: 8px; margin-bottom: 1rem; font-size: 0.9rem;">
+                <strong>Legend:</strong> 🌱 Climate Tech Company • 💚 Climate VC Backed • 📖 Source Article
+            </div>
+            """, unsafe_allow_html=True)
+            
             # Show cards for each funding event
             for _, row in filtered_df.iterrows():
                 funding_amount = f"${row['funding_amount']:.1f}M" if pd.notna(row['funding_amount']) else "Undisclosed"
@@ -946,6 +978,8 @@ def main():
                 geography = row['geography'] if row['geography'] else "Global"
                 date_info = row['date_published'] if row['date_published'] else row['date_scraped'][:10]
                 climate_badge = "🌱" if row.get('is_climate_tech', False) else ""
+                is_climate_vc_backed = is_climate_vc(row['investors']) if row['investors'] else False
+                vc_badge = "💚" if is_climate_vc_backed else ""
                 
                 st.markdown(f"""
                 <div class="funding-card">
@@ -955,7 +989,7 @@ def main():
                     </div>
                     <div class="card-details">
                         <div class="detail-item">
-                            <span class="detail-label">VC:</span> {investors}
+                            <span class="detail-label">VC:</span> {vc_badge} {investors}
                         </div>
                         <div class="detail-item">
                             <span class="detail-label">Stage:</span> {stage}
