@@ -788,7 +788,7 @@ def main():
                             title='Total Funding by Stage',
                             labels={'funding_amount': 'Funding Amount ($)', 'funding_stage': 'Funding Stage'}
                         )
-                        fig_stage.update_yaxis(tickformat='$.0s')
+                        fig_stage.update_layout(yaxis_tickformat='$.0s')
                         st.plotly_chart(fig_stage, use_container_width=True)
                     else:
                         st.info("No funding amounts available for chart")
@@ -809,7 +809,7 @@ def main():
                             title='Top 10 Companies by Funding',
                             labels={'funding_amount': 'Funding Amount ($)', 'startup_name': 'Company'}
                         )
-                        fig_companies.update_xaxis(tickformat='$.0s')
+                        fig_companies.update_layout(xaxis_tickformat='$.0s')
                         st.plotly_chart(fig_companies, use_container_width=True)
                     else:
                         st.info("No funding data available for chart")
