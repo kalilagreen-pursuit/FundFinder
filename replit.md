@@ -1,6 +1,6 @@
 # Overview
 
-This is a Streamlit-based web scraping application designed to extract and analyze tech news articles. The application scrapes article links from tech news category pages and uses natural language processing (NLP) with spaCy to analyze the content. It provides a user-friendly interface for inputting URLs and viewing extracted article information.
+This is a comprehensive Streamlit-based web scraping and analytics platform for tech funding news. The application scrapes article links from tech news sites, extracts structured funding data using spaCy NLP, stores information in SQLite database, and provides an interactive dashboard for data visualization and analysis.
 
 # User Preferences
 
@@ -39,6 +39,9 @@ Preferred communication style: Simple, everyday language.
 - **Requests**: HTTP library for web scraping and API calls
 - **BeautifulSoup4**: HTML/XML parsing library for content extraction
 - **spaCy**: Industrial-strength NLP library with English language model
+- **Pandas**: Data manipulation and analysis library for DataFrame operations
+- **Plotly**: Interactive visualization library for charts and graphs
+- **SQLite3**: Lightweight database for persistent data storage
 
 ## Language Models
 - **en_core_web_sm**: spaCy's small English language model for text processing

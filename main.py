@@ -8,6 +8,8 @@ from urllib.parse import urljoin, urlparse
 import re
 import sqlite3
 from datetime import datetime
+import pandas as pd
+import plotly.express as px
 
 # Load spaCy model
 @st.cache_resource
@@ -460,6 +462,48 @@ def get_stored_funding_events() -> List[Dict[str, Any]]:
         st.error(f"Database retrieval error: {str(e)}")
         return []
 
+def get_funding_events() -> pd.DataFrame:
+    """
+    Fetch all funding events from the database and return as pandas DataFrame
+    
+    Returns:
+        DataFrame with all funding events
+    """
+    try:
+        conn = sqlite3.connect('climate_funding.db')
+        
+        # Query all funding events
+        query = '''
+            SELECT id, startup_name, investors, funding_amount, funding_stage,
+                   geography, summary, source_url, date_published, date_scraped
+            FROM funding_events
+            ORDER BY date_scraped DESC
+        '''
+        
+        df = pd.read_sql_query(query, conn)
+        conn.close()
+        
+        # Convert date columns to datetime
+        if not df.empty:
+            df['date_scraped'] = pd.to_datetime(df['date_scraped'], errors='coerce')
+            df['date_published'] = pd.to_datetime(df['date_published'], errors='coerce')
+            
+            # Clean up funding amounts for better display
+            df['funding_display'] = df['funding_amount'].apply(
+                lambda x: f"${x/1000000:.1f}M" if pd.notna(x) and x >= 1000000 else 
+                         f"${x/1000:.0f}K" if pd.notna(x) and x >= 1000 else 
+                         f"${x:.0f}" if pd.notna(x) else "N/A"
+            )
+        
+        return df
+        
+    except sqlite3.Error as e:
+        st.error(f"Database error: {str(e)}")
+        return pd.DataFrame()
+    except Exception as e:
+        st.error(f"Error creating DataFrame: {str(e)}")
+        return pd.DataFrame()
+
 def scrape_funding_news(url: str, max_articles: int = 5) -> List[Dict[str, any]]:
     """
     Main function to scrape funding news from a tech news site
@@ -649,55 +693,145 @@ def main():
                     st.error(f"An error occurred: {str(e)}")
     
     with tab2:
-        st.subheader("📊 Stored Funding Events Database")
+        st.subheader("📊 Funding Events Dashboard")
         
-        # Get stored events from database
-        stored_events = get_stored_funding_events()
+        # Get funding events as DataFrame
+        df = get_funding_events()
         
-        if stored_events:
-            st.success(f"Found {len(stored_events)} funding events in database")
+        if not df.empty:
+            # Sidebar filters
+            st.sidebar.markdown("---")
+            st.sidebar.subheader("🔍 Filters")
             
-            # Create summary metrics
+            # Search bar
+            search_term = st.sidebar.text_input("Search companies or investors:", placeholder="Enter company or investor name")
+            
+            # Multi-select filters
+            available_stages = df[df['funding_stage'].notna() & (df['funding_stage'] != '')]['funding_stage'].unique()
+            selected_stages = st.sidebar.multiselect("Funding Stage:", available_stages, default=available_stages)
+            
+            available_geographies = df[df['geography'].notna() & (df['geography'] != '')]['geography'].unique()
+            selected_geographies = st.sidebar.multiselect("Geography:", available_geographies, default=available_geographies)
+            
+            # Apply filters
+            filtered_df = df.copy()
+            
+            if search_term:
+                mask = (
+                    filtered_df['startup_name'].str.contains(search_term, case=False, na=False) |
+                    filtered_df['investors'].str.contains(search_term, case=False, na=False)
+                )
+                filtered_df = filtered_df[mask]
+            
+            if selected_stages:
+                filtered_df = filtered_df[filtered_df['funding_stage'].isin(selected_stages)]
+            
+            if selected_geographies:
+                filtered_df = filtered_df[filtered_df['geography'].isin(selected_geographies)]
+            
+            # Key metrics dashboard
+            st.subheader("📈 Key Metrics")
             col1, col2, col3, col4 = st.columns(4)
             
             with col1:
-                total_funding = sum([event['funding_amount'] or 0 for event in stored_events])
+                total_funding = filtered_df[filtered_df['funding_amount'].notna()]['funding_amount'].sum()
                 st.metric("Total Funding", f"${total_funding/1000000:.1f}M" if total_funding > 0 else "N/A")
             
             with col2:
-                stages = [event['funding_stage'] for event in stored_events if event['funding_stage']]
-                most_common_stage = max(set(stages), key=stages.count) if stages else "N/A"
-                st.metric("Most Common Stage", most_common_stage)
+                avg_funding = filtered_df[filtered_df['funding_amount'].notna()]['funding_amount'].mean()
+                st.metric("Average Funding", f"${avg_funding/1000000:.1f}M" if pd.notna(avg_funding) else "N/A")
             
             with col3:
-                st.metric("Total Companies", len(set([event['startup_name'] for event in stored_events if event['startup_name']])))
+                st.metric("Total Companies", len(filtered_df))
             
             with col4:
-                recent_events = len([event for event in stored_events if event['date_scraped']])
-                st.metric("Recent Scrapes", recent_events)
+                unique_investors = len(set([inv.strip() for investors in filtered_df['investors'].dropna() 
+                                          for inv in investors.split(',') if inv.strip()]))
+                st.metric("Unique Investors", unique_investors)
             
-            # Display stored events in a table format
-            st.subheader("All Funding Events")
+            # Visualizations
+            st.subheader("📊 Charts")
             
-            for event in stored_events:
-                with st.expander(f"💼 {event['startup_name']} - {event['funding_amount'] or 'Amount N/A'}"):
-                    col1, col2 = st.columns(2)
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                # Funding by stage bar chart
+                if not filtered_df[filtered_df['funding_stage'].notna()].empty:
+                    stage_funding = filtered_df.groupby('funding_stage')['funding_amount'].sum().reset_index()
+                    stage_funding = stage_funding[stage_funding['funding_amount'] > 0]
                     
-                    with col1:
-                        st.write(f"**Company:** {event['startup_name']}")
-                        st.write(f"**Funding Amount:** {event['funding_amount'] or 'Not specified'}")
-                        st.write(f"**Stage:** {event['funding_stage'] or 'Not specified'}")
-                        st.write(f"**Geography:** {event['geography'] or 'Not specified'}")
+                    if not stage_funding.empty:
+                        fig_stage = px.bar(
+                            stage_funding, 
+                            x='funding_stage', 
+                            y='funding_amount',
+                            title='Total Funding by Stage',
+                            labels={'funding_amount': 'Funding Amount ($)', 'funding_stage': 'Funding Stage'}
+                        )
+                        fig_stage.update_yaxis(tickformat='$.0s')
+                        st.plotly_chart(fig_stage, use_container_width=True)
+                    else:
+                        st.info("No funding amounts available for chart")
+                else:
+                    st.info("No funding stage data available")
+            
+            with col2:
+                # Top companies by funding
+                if not filtered_df[filtered_df['funding_amount'].notna()].empty:
+                    top_companies = filtered_df.nlargest(10, 'funding_amount')[['startup_name', 'funding_amount']]
                     
-                    with col2:
-                        st.write(f"**Investors:** {event['investors'] or 'Not specified'}")
-                        st.write(f"**Date Published:** {event['date_published'] or 'Not found'}")
-                        st.write(f"**Date Scraped:** {event['date_scraped']}")
-                        st.write(f"**[Source Article]({event['source_url']})**")
-                    
-                    if event['summary']:
-                        st.write("**Summary:**")
-                        st.write(event['summary'])
+                    if not top_companies.empty:
+                        fig_companies = px.bar(
+                            top_companies, 
+                            x='funding_amount', 
+                            y='startup_name',
+                            orientation='h',
+                            title='Top 10 Companies by Funding',
+                            labels={'funding_amount': 'Funding Amount ($)', 'startup_name': 'Company'}
+                        )
+                        fig_companies.update_xaxis(tickformat='$.0s')
+                        st.plotly_chart(fig_companies, use_container_width=True)
+                    else:
+                        st.info("No funding data available for chart")
+                else:
+                    st.info("No funding amounts available")
+            
+            # Data table
+            st.subheader(f"📋 Funding Events Table ({len(filtered_df)} records)")
+            
+            # Display DataFrame with better formatting
+            display_df = filtered_df[['startup_name', 'funding_display', 'funding_stage', 
+                                    'geography', 'investors', 'date_scraped']].copy()
+            display_df.columns = ['Company', 'Funding Amount', 'Stage', 'Geography', 'Investors', 'Date Scraped']
+            
+            st.dataframe(
+                display_df,
+                use_container_width=True,
+                hide_index=True
+            )
+            
+            # Detailed view option
+            if st.checkbox("Show detailed view"):
+                for _, row in filtered_df.iterrows():
+                    with st.expander(f"💼 {row['startup_name']} - {row['funding_display']}"):
+                        col1, col2 = st.columns(2)
+                        
+                        with col1:
+                            st.write(f"**Company:** {row['startup_name']}")
+                            st.write(f"**Funding Amount:** {row['funding_display']}")
+                            st.write(f"**Stage:** {row['funding_stage'] or 'Not specified'}")
+                            st.write(f"**Geography:** {row['geography'] or 'Not specified'}")
+                        
+                        with col2:
+                            st.write(f"**Investors:** {row['investors'] or 'Not specified'}")
+                            st.write(f"**Date Published:** {row['date_published'] or 'Not found'}")
+                            st.write(f"**Date Scraped:** {row['date_scraped']}")
+                            if row['source_url']:
+                                st.write(f"**[Source Article]({row['source_url']})**")
+                        
+                        if row['summary']:
+                            st.write("**Summary:**")
+                            st.write(row['summary'])
         else:
             st.info("No funding events stored yet. Start scraping articles to populate the database!")
     
