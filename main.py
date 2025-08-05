@@ -3,9 +3,11 @@ import requests
 from bs4 import BeautifulSoup
 import spacy
 import time
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Any
 from urllib.parse import urljoin, urlparse
 import re
+import sqlite3
+from datetime import datetime
 
 # Load spaCy model
 @st.cache_resource
@@ -323,6 +325,141 @@ def process_article_text(article: Dict[str, str]) -> Dict[str, str]:
     
     return result
 
+def setup_database():
+    """
+    Create SQLite database and funding_events table if they don't exist
+    """
+    try:
+        conn = sqlite3.connect('climate_funding.db')
+        cursor = conn.cursor()
+        
+        # Create funding_events table
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS funding_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                startup_name TEXT NOT NULL,
+                investors TEXT,
+                funding_amount REAL,
+                funding_stage TEXT,
+                geography TEXT,
+                summary TEXT,
+                source_url TEXT UNIQUE,
+                date_published TEXT,
+                date_scraped TEXT
+            )
+        ''')
+        
+        conn.commit()
+        conn.close()
+        return True
+        
+    except sqlite3.Error as e:
+        st.error(f"Database setup error: {str(e)}")
+        return False
+
+def insert_funding_event(event: Dict[str, Any]) -> bool:
+    """
+    Insert a funding event into the database, handling duplicates gracefully
+    
+    Args:
+        event: Dictionary containing funding event data
+        
+    Returns:
+        bool: True if inserted successfully, False if duplicate or error
+    """
+    try:
+        conn = sqlite3.connect('climate_funding.db')
+        cursor = conn.cursor()
+        
+        # Convert funding_amount to float if it's a string with numbers
+        funding_amount = None
+        if event.get('funding_amount'):
+            amount_str = str(event['funding_amount'])
+            # Extract numeric value from strings like "$15M", "2.5 billion"
+            amount_match = re.search(r'(\d+(?:\.\d+)?)', amount_str.replace(',', ''))
+            if amount_match:
+                funding_amount = float(amount_match.group(1))
+                # Convert millions/billions to actual numbers
+                if 'million' in amount_str.lower() or 'm' in amount_str.lower():
+                    funding_amount *= 1000000
+                elif 'billion' in amount_str.lower() or 'b' in amount_str.lower():
+                    funding_amount *= 1000000000
+        
+        # Prepare data for insertion
+        data = (
+            event.get('startup_name', ''),
+            event.get('investors', ''),
+            funding_amount,
+            event.get('funding_stage', ''),
+            event.get('geography', ''),
+            event.get('summary', ''),
+            event.get('source_url', ''),
+            event.get('date_published', ''),
+            datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        )
+        
+        # Insert with duplicate handling
+        cursor.execute('''
+            INSERT OR IGNORE INTO funding_events 
+            (startup_name, investors, funding_amount, funding_stage, geography, 
+             summary, source_url, date_published, date_scraped)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', data)
+        
+        # Check if row was actually inserted
+        rows_affected = cursor.rowcount
+        conn.commit()
+        conn.close()
+        
+        return rows_affected > 0
+        
+    except sqlite3.Error as e:
+        st.error(f"Database insertion error: {str(e)}")
+        return False
+
+def get_stored_funding_events() -> List[Dict[str, Any]]:
+    """
+    Retrieve all funding events from the database
+    
+    Returns:
+        List of funding event dictionaries
+    """
+    try:
+        conn = sqlite3.connect('climate_funding.db')
+        cursor = conn.cursor()
+        
+        cursor.execute('''
+            SELECT id, startup_name, investors, funding_amount, funding_stage,
+                   geography, summary, source_url, date_published, date_scraped
+            FROM funding_events
+            ORDER BY date_scraped DESC
+        ''')
+        
+        rows = cursor.fetchall()
+        conn.close()
+        
+        # Convert to list of dictionaries
+        events = []
+        for row in rows:
+            events.append({
+                'id': row[0],
+                'startup_name': row[1],
+                'investors': row[2],
+                'funding_amount': row[3],
+                'funding_stage': row[4],
+                'geography': row[5],
+                'summary': row[6],
+                'source_url': row[7],
+                'date_published': row[8],
+                'date_scraped': row[9]
+            })
+        
+        return events
+        
+    except sqlite3.Error as e:
+        st.error(f"Database retrieval error: {str(e)}")
+        return []
+
 def scrape_funding_news(url: str, max_articles: int = 5) -> List[Dict[str, any]]:
     """
     Main function to scrape funding news from a tech news site
@@ -367,6 +504,12 @@ def scrape_funding_news(url: str, max_articles: int = 5) -> List[Dict[str, any]]
                 structured_data = process_article_text(article_data)
                 article_data['structured'] = structured_data
                 
+                # Save to database
+                if insert_funding_event(structured_data):
+                    st.success(f"✅ Saved {structured_data.get('startup_name', 'Unknown')} to database")
+                else:
+                    st.info(f"ℹ️ {structured_data.get('startup_name', 'Unknown')} already exists in database")
+                
                 articles.append(article_data)
             
             # Add delay to be respectful to the server
@@ -384,135 +527,198 @@ def main():
     )
     
     st.title("📰 Tech Funding News Scraper")
-    st.markdown("Scrape and analyze tech funding news with spaCy text processing")
+    st.markdown("Scrape and analyze tech funding news with spaCy text processing and SQLite database storage")
     
-    # Sidebar for configuration
-    st.sidebar.header("Configuration")
+    # Initialize database
+    setup_database()
     
-    # URL input
-    default_urls = [
-        "https://techcrunch.com/category/startups/",
-        "https://venturebeat.com/category/startup/",
-        "https://www.forbes.com/startups/",
-        "https://www.crunchbase.com/hub/startups",
-    ]
+    # Create main tabs for different views
+    tab1, tab2 = st.tabs(["🚀 Scrape New Articles", "📊 View Database"])
     
-    selected_url = st.sidebar.selectbox(
-        "Choose a tech news site:",
-        options=["Custom URL"] + default_urls,
-        index=1
-    )
-    
-    if selected_url == "Custom URL":
-        url = st.sidebar.text_input("Enter custom URL:", placeholder="https://example.com/tech-news")
-    else:
-        url = selected_url
-    
-    max_articles = st.sidebar.slider("Maximum articles to scrape:", 1, 10, 5)
-    
-    # Main content area
-    if st.button("🚀 Start Scraping", type="primary"):
-        if not url:
-            st.error("Please enter a URL to scrape")
-            return
+    with tab1:
+        # URL input
+        st.subheader("Scrape New Funding Articles")
         
-        try:
-            articles = scrape_funding_news(url, max_articles)
+        default_urls = [
+            "https://techcrunch.com/category/startups/",
+            "https://venturebeat.com/category/startup/",
+            "https://www.forbes.com/startups/",
+            "https://www.crunchbase.com/hub/startups",
+        ]
+        
+        col1, col2 = st.columns([3, 1])
+        
+        with col1:
+            selected_url = st.selectbox(
+                "Choose a tech news site:",
+                options=["Custom URL"] + default_urls,
+                index=1
+            )
             
-            if articles:
-                st.success(f"Successfully scraped {len(articles)} articles!")
-                
-                # Display articles
-                for i, article in enumerate(articles, 1):
-                    structured = article.get('structured', {})
-                    startup_name = structured.get('startup_name', 'Unknown')
-                    funding_amount = structured.get('funding_amount', 'N/A')
-                    
-                    with st.expander(f"🚀 {startup_name} - {funding_amount}"):
-                        # Create tabs for different views
-                        tab1, tab2, tab3 = st.tabs(["📊 Funding Details", "📄 Article Content", "🔍 NLP Analysis"])
-                        
-                        with tab1:
-                            st.subheader("Structured Funding Information")
-                            
-                            col1, col2 = st.columns(2)
-                            with col1:
-                                st.metric("Startup Name", structured.get('startup_name', 'Not identified'))
-                                st.metric("Funding Amount", structured.get('funding_amount', 'Not specified'))
-                                st.metric("Funding Stage", structured.get('funding_stage', 'Not specified'))
-                                
-                            with col2:
-                                st.metric("Geography", structured.get('geography', 'Not specified'))
-                                st.metric("Date Published", structured.get('date_published', 'Not found'))
-                                
-                            if structured.get('investors'):
-                                st.write("**Investors:**")
-                                st.write(structured['investors'])
-                            
-                            if structured.get('summary'):
-                                st.write("**Summary:**")
-                                st.write(structured['summary'])
-                                
-                            st.write(f"**Source:** {structured.get('source_url', article['url'])}")
-                        
-                        with tab2:
-                            st.subheader("Original Article")
-                            st.write(f"**Title:** {article['title']}")
-                            st.write(f"**URL:** {article['url']}")
-                            st.write("**Content:**")
-                            st.write(article['body'])
-                        
-                        with tab3:
-                            st.subheader("NLP Analysis")
-                            analysis = article['analysis']
-                            
-                            col1, col2 = st.columns(2)
-                            with col1:
-                                if analysis['funding_keywords']:
-                                    st.write("**Funding Keywords:**")
-                                    st.write(", ".join(analysis['funding_keywords']))
-                                
-                                if analysis['entities'].get('ORG'):
-                                    st.write("**Organizations:**")
-                                    st.write(", ".join(analysis['entities']['ORG'][:5]))
-                                
-                                if analysis['entities'].get('MONEY'):
-                                    st.write("**Money Mentions:**")
-                                    st.write(", ".join(analysis['entities']['MONEY'][:3]))
-                            
-                            with col2:
-                                if analysis['noun_phrases']:
-                                    st.write("**Key Phrases:**")
-                                    st.write(", ".join(analysis['noun_phrases'][:5]))
-                                
-                                st.write(f"**Sentences:** {analysis['sentence_count']}")
-                                
-                                if analysis['entities'].get('PERSON'):
-                                    st.write("**People:**")
-                                    st.write(", ".join(analysis['entities']['PERSON'][:3]))
+            if selected_url == "Custom URL":
+                url = st.text_input("Enter custom URL:", placeholder="https://example.com/tech-news")
             else:
-                st.warning("No articles were successfully scraped. Please try a different URL or check your internet connection.")
-                
-        except Exception as e:
-            st.error(f"An error occurred: {str(e)}")
+                url = selected_url
+        
+        with col2:
+            max_articles = st.slider("Max articles:", 1, 10, 5)
+        
+        # Main content area
+        if st.button("🚀 Start Scraping", type="primary"):
+            if not url:
+                st.error("Please enter a URL to scrape")
+            else:
+                try:
+                    articles = scrape_funding_news(url, max_articles)
+                    
+                    if articles:
+                        st.success(f"Successfully scraped {len(articles)} articles!")
+                        
+                        # Display articles
+                        for i, article in enumerate(articles, 1):
+                            structured = article.get('structured', {})
+                            startup_name = structured.get('startup_name', 'Unknown')
+                            funding_amount = structured.get('funding_amount', 'N/A')
+                            
+                            with st.expander(f"🚀 {startup_name} - {funding_amount}"):
+                                # Create tabs for different views
+                                tab1, tab2, tab3 = st.tabs(["📊 Funding Details", "📄 Article Content", "🔍 NLP Analysis"])
+                                
+                                with tab1:
+                                    st.subheader("Structured Funding Information")
+                                    
+                                    col1, col2 = st.columns(2)
+                                    with col1:
+                                        st.metric("Startup Name", structured.get('startup_name', 'Not identified'))
+                                        st.metric("Funding Amount", structured.get('funding_amount', 'Not specified'))
+                                        st.metric("Funding Stage", structured.get('funding_stage', 'Not specified'))
+                                        
+                                    with col2:
+                                        st.metric("Geography", structured.get('geography', 'Not specified'))
+                                        st.metric("Date Published", structured.get('date_published', 'Not found'))
+                                        
+                                    if structured.get('investors'):
+                                        st.write("**Investors:**")
+                                        st.write(structured['investors'])
+                                    
+                                    if structured.get('summary'):
+                                        st.write("**Summary:**")
+                                        st.write(structured['summary'])
+                                        
+                                    st.write(f"**Source:** {structured.get('source_url', article['url'])}")
+                                
+                                with tab2:
+                                    st.subheader("Original Article")
+                                    st.write(f"**Title:** {article['title']}")
+                                    st.write(f"**URL:** {article['url']}")
+                                    st.write("**Content:**")
+                                    st.write(article['body'])
+                                
+                                with tab3:
+                                    st.subheader("NLP Analysis")
+                                    analysis = article['analysis']
+                                    
+                                    col1, col2 = st.columns(2)
+                                    with col1:
+                                        if analysis['funding_keywords']:
+                                            st.write("**Funding Keywords:**")
+                                            st.write(", ".join(analysis['funding_keywords']))
+                                        
+                                        if analysis['entities'].get('ORG'):
+                                            st.write("**Organizations:**")
+                                            st.write(", ".join(analysis['entities']['ORG'][:5]))
+                                        
+                                        if analysis['entities'].get('MONEY'):
+                                            st.write("**Money Mentions:**")
+                                            st.write(", ".join(analysis['entities']['MONEY'][:3]))
+                                    
+                                    with col2:
+                                        if analysis['noun_phrases']:
+                                            st.write("**Key Phrases:**")
+                                            st.write(", ".join(analysis['noun_phrases'][:5]))
+                                        
+                                        st.write(f"**Sentences:** {analysis['sentence_count']}")
+                                        
+                                        if analysis['entities'].get('PERSON'):
+                                            st.write("**People:**")
+                                            st.write(", ".join(analysis['entities']['PERSON'][:3]))
+                    else:
+                        st.warning("No articles were successfully scraped. Please try a different URL or check your internet connection.")
+                        
+                except Exception as e:
+                    st.error(f"An error occurred: {str(e)}")
+    
+    with tab2:
+        st.subheader("📊 Stored Funding Events Database")
+        
+        # Get stored events from database
+        stored_events = get_stored_funding_events()
+        
+        if stored_events:
+            st.success(f"Found {len(stored_events)} funding events in database")
+            
+            # Create summary metrics
+            col1, col2, col3, col4 = st.columns(4)
+            
+            with col1:
+                total_funding = sum([event['funding_amount'] or 0 for event in stored_events])
+                st.metric("Total Funding", f"${total_funding/1000000:.1f}M" if total_funding > 0 else "N/A")
+            
+            with col2:
+                stages = [event['funding_stage'] for event in stored_events if event['funding_stage']]
+                most_common_stage = max(set(stages), key=stages.count) if stages else "N/A"
+                st.metric("Most Common Stage", most_common_stage)
+            
+            with col3:
+                st.metric("Total Companies", len(set([event['startup_name'] for event in stored_events if event['startup_name']])))
+            
+            with col4:
+                recent_events = len([event for event in stored_events if event['date_scraped']])
+                st.metric("Recent Scrapes", recent_events)
+            
+            # Display stored events in a table format
+            st.subheader("All Funding Events")
+            
+            for event in stored_events:
+                with st.expander(f"💼 {event['startup_name']} - {event['funding_amount'] or 'Amount N/A'}"):
+                    col1, col2 = st.columns(2)
+                    
+                    with col1:
+                        st.write(f"**Company:** {event['startup_name']}")
+                        st.write(f"**Funding Amount:** {event['funding_amount'] or 'Not specified'}")
+                        st.write(f"**Stage:** {event['funding_stage'] or 'Not specified'}")
+                        st.write(f"**Geography:** {event['geography'] or 'Not specified'}")
+                    
+                    with col2:
+                        st.write(f"**Investors:** {event['investors'] or 'Not specified'}")
+                        st.write(f"**Date Published:** {event['date_published'] or 'Not found'}")
+                        st.write(f"**Date Scraped:** {event['date_scraped']}")
+                        st.write(f"**[Source Article]({event['source_url']})**")
+                    
+                    if event['summary']:
+                        st.write("**Summary:**")
+                        st.write(event['summary'])
+        else:
+            st.info("No funding events stored yet. Start scraping articles to populate the database!")
     
     # Information section
     st.sidebar.markdown("---")
     st.sidebar.markdown("### About")
     st.sidebar.markdown("""
-    This app scrapes tech funding news and uses spaCy for:
-    - Named entity recognition
-    - Key phrase extraction  
-    - Funding keyword detection
-    - Text analysis
+    This app scrapes tech funding news and uses:
+    - spaCy for NLP analysis
+    - SQLite for data persistence
+    - BeautifulSoup for web scraping
+    - Streamlit for the interface
     """)
     
-    st.sidebar.markdown("### Tips")
+    st.sidebar.markdown("### Database Features")
     st.sidebar.markdown("""
-    - Try different tech news sites
-    - Start with fewer articles for testing
-    - Some sites may block scraping
-    - Results vary by site structure
+    - Automatic duplicate detection
+    - Funding amount extraction
+    - Investor identification
+    - Geographic location tracking
+    - Persistent storage across sessions
     """)
 
 if __name__ == "__main__":
